@@ -1,0 +1,247 @@
+<?
+session_start();
+if(!$_SESSION['empusername_login']){
+header("location:logout");
+}
+error_reporting(E_ALL ^ E_NOTICE ^ E_WARNING ^ E_DEPRECATED);
+include("config.php");
+include_once('staff_attendance.php');
+date_default_timezone_set(ADMIN_TIME_ZONE);
+$a_user_dt=date("Y-m-d H:i:s");
+$a_user_ip=$_SERVER['REMOTE_ADDR'];
+$a_user_os=$_SERVER['HTTP_USER_AGENT'];
+$url_ref=$_SERVER['REQUEST_URI'];
+
+
+
+
+$absent_sms_allow=mysqli_num_rows(mysqli_query($GLOBALS["__CIS_MYSQLI"], 'SELECT * FROM sms_config_tb WHERE del=1 AND c_status=1 AND c_title="Staff Defaulter Remainder - Absent"'))+0;
+$permission_sms_allow=mysqli_num_rows(mysqli_query($GLOBALS["__CIS_MYSQLI"], 'SELECT * FROM sms_config_tb WHERE del=1 AND c_status=1 AND c_title="Staff Defaulter Remainder - Permission"'))+0;
+$late_sms_allow=mysqli_num_rows(mysqli_query($GLOBALS["__CIS_MYSQLI"], 'SELECT * FROM sms_config_tb WHERE del=1 AND c_status=1 AND c_title="Staff Defaulter Remainder - Late"'))+0;
+$sms_message_details=array();
+
+if($absent_sms_allow==1 || $permission_sms_allow==1 || $late_sms_allow==1){
+$current_date=date('Y-m-d');
+$current_date=date('Y-m-d',strtotime($current_date.' +1 day'));
+echo $current_date.'<br><br>';
+$result_search=mysqli_query($GLOBALS["__CIS_MYSQLI"], "SELECT  A.staff_id , A.staff_name, A.staff_initial, A.staff_title, A.staff_gender, A.job_category, A.att_category, A.id, A.mobile_1, B.category_sname, B.id
+FROM staff_profile_tb AS A
+INNER JOIN edu_setup_tb AS B ON A.job_category = B.id
+WHERE A.del =1  AND (A.releaving_date='0000-00-00' OR A.releaving_date>'$current_date')
+AND B.category = 'Category'
+AND B.category_name!='hostel'
+AND B.category_name!='Teaching Basic Science'
+AND B.category_name!='College Support' ORDER BY B.category_order ASC, A.staff_id ASC ");
+  while(($row_search=mysqli_fetch_array($result_search))!=false)
+  {
+  $staff_id=$row_search[0];
+  $staff_name=$row_search[1];
+  $staff_initial=$row_search[2];
+  $staff_title=$row_search[3];
+  $staff_gender=$row_search[4];
+  $job_category=$row_search[5];
+  $att_category=$row_search[6];
+  $st_id=$row_search[7];
+  $staff_mobile=$row_search[8];
+
+  $staff_name=trim(addslashes($staff_initial.' '.$staff_name));
+  ////////////////Get Late Permission Time//////////////////////
+  $late_permission=getLPTime($att_category);
+  $defaulter_apply=1;
+  $att_from_date=strtotime($current_date.' -1 day');
+  $att_to_date=strtotime($current_date);
+
+  $att_current_date=date('Y-m-d',$att_from_date);
+  $counter=0;
+  $previous_attendance_status='';
+  $att_satus='';
+  $att_defaulter=array();
+  $working_day=array();
+  $last_working_day=date('Y-m-d',strtotime('-'.$defaulter_apply.' day'));
+  for($m=$att_from_date;$m<$att_to_date;$m=strtotime(date('Y-m-d',strtotime($att_current_date.' +1 day'))))
+  {
+    $att_current_date=date('Y-m-d',$m);
+    $attendance_status=getAttendance($st_id,$staff_id,$att_current_date,$late_permission);
+
+
+
+    $pflag=array();
+    $row_l=mysqli_num_rows(mysqli_query($GLOBALS["__CIS_MYSQLI"], "SELECT id FROM att_leave_request_more WHERE del=1 AND req_date='$att_current_date' AND staff_id='$st_id' AND (r_session='fullday' OR r_session='forenoon') AND status<=1"));
+    if($row_l>0)
+    {
+      $pflag['m']=1;
+      $attendance_status['m']='le';
+    }
+    $row_l=mysqli_num_rows(mysqli_query($GLOBALS["__CIS_MYSQLI"], "SELECT id FROM att_leave_request_more WHERE del=1 AND req_date='$att_current_date' AND staff_id='$st_id' AND (r_session='fullday' OR r_session='afternoon') AND status<=1"));
+    if($row_l>0)
+    {
+      $pflag['e']=1;
+      $attendance_status['e']='le';
+    }
+
+    $day_ftime=$attendance_status['time'][1];
+    $day_ttime=$attendance_status['time'][2];
+    if($day_ftime && $day_ttime)
+    {
+    $day_from_time=$day_to_time=0;
+    if($day_ftime)
+    $day_from_time=t_to_n($day_ftime);
+    if($day_ttime)
+    $day_to_time=t_to_n($day_ttime);
+    $permission_att_status=array();
+      $sql_l=mysqli_query($GLOBALS["__CIS_MYSQLI"], "SELECT from_date, to_date, status  FROM att_permission_request WHERE del=1 AND DATE(from_date)='$att_current_date' AND DATE(to_date)='$att_current_date' AND staff_id='$st_id'  AND status<=1");
+      if(mysqli_num_rows($sql_l)>0)
+      {
+       while(($row_1=mysqli_fetch_array($sql_l))!=false){
+        $l_from_date=$row_1['from_date'];
+        $l_to_date=$row_1['to_date'];
+        $l_f_time=t_to_n(date('H:i:s',strtotime($l_from_date)));
+        $l_t_time=t_to_n(date('H:i:s',strtotime($l_to_date)));
+        if($day_from_time>0 && $day_to_time>0 && $day_from_time>=$l_f_time && $day_to_time<=$l_t_time)
+        {
+          $permission_att_status['m']='p';
+          $permission_att_status['e']='p';
+        }
+        else if($day_from_time>0 && $day_from_time>=$l_f_time && $day_from_time<=$l_t_time)
+        {
+          $permission_att_status['m']='p';
+        }
+        else if($day_to_time>0 && $day_to_time>=$l_f_time && $day_to_time<=$l_t_time)
+        {
+          $permission_att_status['e']='p';
+        }
+      }
+      }
+      if($pflag['m']!=1 && $permission_att_status['m'])
+      $attendance_status['m']='p';
+      if($pflag['e']!=1 && $permission_att_status['e'])
+      $attendance_status['e']='p';
+    }
+
+    if(strtolower($attendance_status['s'])!='h')
+    {
+      if($att_to_date!=$m)
+      $working_day[]=$m;
+
+      if(strtolower($attendance_status['m'])==$previous_attendance_status)
+      {
+      $att_satus['to']['date']=$att_current_date;
+      $att_satus['to']['session']='FN';
+      }
+      else {
+        $att_defaulter[]=$att_satus;
+        //$aresult=callDefaulters($st_id,$staff_id,$att_satus,$counter);
+        //$counter=$aresult[0];
+        //$attendance_details.=$aresult[1];
+        $previous_attendance_status=strtolower($attendance_status['m']);
+        $att_satus['from']['date']=$att_current_date;
+        $att_satus['from']['session']='FN';
+        $att_satus['type']=$previous_attendance_status;
+
+        $att_satus['to']['date']=$att_current_date;
+        $att_satus['to']['session']='FN';
+      }
+      if(strtolower($attendance_status['e'])==$previous_attendance_status)
+      {
+      $att_satus['to']['date']=$att_current_date;
+      $att_satus['to']['session']='AN';
+      }
+      else {
+        $att_defaulter[]=$att_satus;
+        //$aresult=callDefaulters($st_id,$staff_id,$att_satus,$counter);
+        //$counter=$aresult[0];
+        //$attendance_details.=$aresult[1];
+        $previous_attendance_status=strtolower($attendance_status['e']);
+        $att_satus['from']['date']=$att_current_date;
+        $att_satus['from']['session']='AN';
+        $att_satus['type']=$previous_attendance_status;
+
+        $att_satus['to']['date']=$att_current_date;
+        $att_satus['to']['session']='AN';
+      }
+    }
+
+  }
+
+    $att_defaulter[]=$att_satus;
+  if(sizeof($working_day)>0){
+  rsort($working_day);
+  $lpday=$defaulter_apply-1;
+  if($lpday>=0)
+  $wdate=$working_day[$lpday];
+  if($wdate)
+  $last_working_day=date('Y-m-d',$wdate);
+  }
+  $attendance_text='';
+  foreach($att_defaulter as $a_satus)
+  {
+    if(strtotime($a_satus['to']['date'])>=strtotime($last_working_day))
+    {
+
+      $aresult=callDefaulters($st_id,$staff_id,$a_satus,$counter);
+
+      $counter=$aresult[0];
+      if($aresult[1]['msg'] && $aresult[1]['type']=='Absent' && $absent_sms_allow==1)
+      {
+       $attendance_text.=$aresult[1]['msg'];
+      }
+      else if($aresult[1]['msg'] && $aresult[1]['type']=='Permission' && $permission_sms_allow==1)
+      {
+       $attendance_text.=$aresult[1]['msg'];
+      }
+      else if($aresult[1]['msg'] && $aresult[1]['type']=='Late' && $late_sms_allow==1)
+      {
+       $attendance_text.=$aresult[1]['msg'];
+      }
+
+    }
+  }
+ if($attendance_text && $staff_mobile)
+ {
+       $sms_message_details['sid'].=$staff_id.',';
+       $sms_message_details['smob'].=$staff_mobile.',';
+       $sms_message="Dear Staff, ".$attendance_text." generate defaulter request. -Principal";
+       $sms_message_details['smsg']=$sms_message;
+
+       echo $staff_id.'  '.$staff_mobile.'  '.$sms_message.'<br>';
+ }
+  }
+}
+
+
+
+ function callDefaulters($st_id,$staff_id,$att_satus,$counter)
+ {
+   $opt_str=array('a'=>'Absent','la'=>'Late','pe'=>'Permission', 'p'=> 'Present');
+ if($att_satus['type'] && $att_satus['type']!='p' && $att_satus['type']!='le'){
+ $date_label='';
+ $fdate=$att_satus['from']['date'];
+ $tdate=$att_satus['to']['date'];
+ $fsession=$att_satus['from']['session'];
+ $tsession=$att_satus['to']['session'];
+ $session_label='';
+ if($fdate==$tdate)
+ {
+ $date_label=date('d-m-y',strtotime($fdate));
+ if($fsession==$tsession)
+ $date_label.=' '.$fsession;
+ }
+ else if($fdate!=$tdate)
+ {
+ $fsn=$tsn='';
+ if($fsession=='AN') $fsn=' '.$fsession;
+ if($tsession=='FN') $asn=' '.$tsession;
+
+ $date_label=date('d-m-y',strtotime($fdate)).$fsn.' to '.date('d-m-y',strtotime($tdate)).$asn;
+ }
+ $row_request= mysqli_fetch_array( mysqli_query($GLOBALS["__CIS_MYSQLI"], "SELECT id, status FROM att_defaulter WHERE del=1 AND staff_id='".$st_id."' AND from_date<='".$fdate."'  AND to_date>='".$tdate."' AND f_session='".$fsession."'AND leave_type='".$att_satus['type']."' AND status<=1 "));
+ if($row_request[0]==''){
+ $result['date']=$date_label;
+ $result['session']=$session_label;
+ $result['type']=($opt_str[$att_satus['type']]?$opt_str[$att_satus['type']]:$att_satus['type']);
+ $result['msg']=$result['type'].' on '.$date_label.$session_label.', ';
+ $counter++;
+ }
+ }
+ return array($counter,$result);
+ }

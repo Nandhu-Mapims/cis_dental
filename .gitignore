@@ -1,0 +1,32 @@
+# User uploads and generated content (~20GB)
+files/
+
+# Uploaded attendance/hostel images
+**/attimg/
+
+# Logs
+error_log
+**/error_log
+*.log
+
+# Vendor dependencies (reinstall via composer)
+**/vendor/
+**/mpdf_old/
+
+# mpdf fonts, cache, and temp
+**/ttfonts/
+**/ttfontdata/
+**/graph_cache/
+**/tmp/
+
+# Archives and large binaries
+*.apk
+*.zip
+
+# Cache and system dirs
+cache/
+lost+found/
+
+# Environment and secrets
+.env
+.env.*
